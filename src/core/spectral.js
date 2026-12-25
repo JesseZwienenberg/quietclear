@@ -20,7 +20,7 @@ export function spectralGain(S, noise, { floorDb = -20, over = 1.15, dd = 0.94 }
     for (let k = 0; k < B; k++) gam[o + k] = Math.min(1e6, (re[o + k] ** 2 + im[o + k] ** 2) / (N[k] * over + 1e-20));
   }
   // local presence: mean of gamma over +-3 frames and a bandwidth that grows with frequency
-  const pres = new Float32Array(T * B);
+  const pres = new Uint8Array(T * B); // 0..255
   {
     const acc = new Float64Array(B), cum = new Float64Array(B + 1), R = 3;
     for (let t = -R; t < T; t++) {
@@ -32,7 +32,7 @@ export function spectralGain(S, noise, { floorDb = -20, over = 1.15, dd = 0.94 }
       for (let k = 0, o = t * B; k < B; k++) {
         const r = 2 + (k >> 6), a = Math.max(0, k - r), b = Math.min(B, k + r + 1);
         const g = Math.max(1e-3, (cum[b] - cum[a]) / ((b - a) * n));
-        pres[o + k] = clamp((10 * Math.log10(g) - 1.6) / 3.2, 0, 1);
+        pres[o + k] = 255 * clamp((10 * Math.log10(g) - 1.6) / 3.2, 0, 1);
       }
     }
   }
@@ -61,7 +61,7 @@ export function spectralGain(S, noise, { floorDb = -20, over = 1.15, dd = 0.94 }
   for (let t = 0; t < T; t++) {
     const on = onset[t];
     for (let k = 0, o = t * B; k < B; k++) {
-      let p = pres[o + k];
+      let p = pres[o + k] / 255;
       if (on > 0 && gam[o + k] > 2) p = Math.max(p, on);
       G[o + k] = Math.exp(p * Math.max(G[o + k], lg) + (1 - p) * lg);
     }
@@ -69,8 +69,8 @@ export function spectralGain(S, noise, { floorDb = -20, over = 1.15, dd = 0.94 }
   return G;
 }
 
+/** in place: long recordings leave no room for spare copies */
 export function applyGain(S, G) {
-  const re = new Float32Array(S.re.length), im = new Float32Array(S.im.length);
-  for (let i = 0; i < re.length; i++) { re[i] = S.re[i] * G[i]; im[i] = S.im[i] * G[i]; }
-  return { ...S, re, im };
+  for (let i = 0; i < S.re.length; i++) { S.re[i] *= G[i]; S.im[i] *= G[i]; }
+  return S;
 }

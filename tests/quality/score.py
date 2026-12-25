@@ -21,7 +21,8 @@ def sisdr(r, e):
     r = r - r.mean(); e = e - e.mean(); a = (r @ e) / (r @ r); return 10 * np.log10(((a * r) ** 2).sum() / (((e - a * r) ** 2).sum() + 1e-20))
 R = collections.defaultdict(lambda: collections.defaultdict(list)); cache = {}
 for nm in names:
-    ref, _ = sf.read(f"{D}/{nm}/speech.wav"); T = json.load(open(f"{D}/{nm}/truth.json"))
+    from scipy.signal import butter, sosfilt
+    ref, _ = sf.read(f"{D}/{nm}/speech.wav"); ref = sosfilt(butter(4, 62, "high", fs=48000, output="sos"), ref); T = json.load(open(f"{D}/{nm}/truth.json"))
     for f in sorted(glob.glob(f"{D}/{nm}/{SUB}/*.wav")):
         y, _ = sf.read(f); k = os.path.basename(f)[:-4]
         for i, e in enumerate(T["events"]):

@@ -22,7 +22,7 @@ for (const nm of names) {
     const L = longSpec(y, F), den = await time('spectral', () => longInverse(applyGain(L, spectralGain(L, (t) => N(f0 - C + t), { floorDb: -20 })), y.length)); put('spectral', den);
     const Ed = await time('dpdf2', () => enhance(ort, dp, S)); put('dpdf2', shortInverse(Ed, y.length), 1 / g);
     put('dpdf2_lim12', shortInverse(mixb(Ed, 0.25), y.length), 1 / g); put('dpdf2_lim20', shortInverse(mixb(Ed, 0.1), y.length), 1 / g);
-    const lite = longInverse(applyGain(L, spectralGain(L, (t) => N(f0 - C + t), { floorDb: -8 })), y.length).map((v) => v * g), Sl = shortSpec(lite, F);
+    const L2 = longSpec(y, F), lite = longInverse(applyGain(L2, spectralGain(L2, (t) => N(f0 - C + t), { floorDb: -8 })), y.length).map((v) => v * g), Sl = shortSpec(lite, F);
     put('pre8+dpdf2', shortInverse(await enhance(ort, dp, Sl), y.length), 1 / g);
     const E3 = await time('dfn3', () => dfn3(ort, D, S)); put('dfn3', shortInverse(E3, y.length), 1 / g);
     put('pre8+dfn3', shortInverse(await dfn3(ort, D, Sl), y.length), 1 / g);
