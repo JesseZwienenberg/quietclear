@@ -38,7 +38,7 @@ Eight generated scenes of 4.5 minutes, 99 spoken passages, three kinds of noise 
 | Speech time detected as talking | 99.8% (100% down to -5 dB, 96.4% at -10 dB) |
 | Detected talking that really is talking | 88%. When in doubt, it chooses talking |
 | Speech loudness | median -17.8 LUFS, 95% of passages within 3 dB of that |
-| True peak | -2.1 dBTP or lower before encoding, -2.1 dBTP or lower in the saved files checked |
+| True peak | -2.1 dBTP or lower before encoding, -1.9 dBTP or lower in the saved files checked |
 | Bangs and other loud moments (peak above -6 dBFS) | none louder than in the original |
 | Noise-only stretches | from -36…-56 dBFS down to about -68 dBFS |
 | Household sounds | all 60 audible, at least 20 dB above the silence |
