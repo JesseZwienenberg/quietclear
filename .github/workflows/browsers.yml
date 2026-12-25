@@ -29,6 +29,8 @@ jobs:
       - run: pip install numpy scipy soundfile && python tests/quality/generate.py test-data clip
       - run: npm run build
       - run: npx playwright test --project=${{ matrix.browser }}
+        env: { KEEP: /tmp }
+      - run: python tests/quality/align.py test-data/clip /tmp/${{ matrix.browser }}-*
   safari:
     strategy: { fail-fast: false, matrix: { kind: [mac, ios] } }
     runs-on: macos-latest
@@ -49,6 +51,7 @@ jobs:
           xcrun simctl list devices available | grep -i iphone | head -20
           ID=$(xcrun simctl list devices available | grep -i iphone | tail -1 | grep -oE '[0-9A-F-]{36}') && xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
       - run: node tests/e2e/safari.mjs ${{ matrix.kind }}
+      - run: python tests/quality/align.py test-data/clip /tmp/clip*clean.*
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "safari-${{ matrix.kind }}", path: test-results, if-no-files-found: ignore }

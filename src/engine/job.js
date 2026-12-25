@@ -26,11 +26,12 @@ export class Job extends EventTarget {
     super(); this.base = base;
     const c = navigator.hardwareConcurrency || 4, phone = matchMedia('(pointer: coarse)').matches;
     this.width = +params.get('workers') || (phone ? (c >= 6 ? 3 : 2) : Math.min(4, Math.max(1, c - 1)));
-    this.stage = 'idle';
+    this.stage = 'idle'; this.full = this.width;
+    const note = () => this.id && this.token && this.save(); document.addEventListener('visibilitychange', note); addEventListener('pagehide', () => { this.gone = true; if (this.id && this.token) this.save(); });
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   save() {
-    const m = { v: VERSION, id: this.id, name: this.name, info: this.info, set: this.set, edits: this.edits, trial: this.trial, stage: this.stage, result: this.result, at: Date.now(), cut: this.cut, times: this.times };
+    const m = { v: VERSION, id: this.id, name: this.name, info: this.info, set: this.set, edits: this.edits, trial: this.trial, stage: this.stage, result: this.result, at: Date.now(), cut: this.cut, times: this.times, away: !!this.gone || document.visibilityState === 'hidden', slim: this.slim };
     try { localStorage.setItem(SAVE, JSON.stringify(m)); } catch { /* private mode: no resume, everything else works */ }
   }
 
@@ -39,7 +40,7 @@ export class Job extends EventTarget {
   }
 
   async start(file, trial) {
-    this.reset(); this.id = 'j' + Date.now().toString(36); this.name = file.name.replace(/\.[^.]+$/, ''); this.set = { ...DEFAULTS, ...pref() }; this.edits = []; this.trial = trial ? {} : null; this.cut = false;
+    this.reset(); this.slim = 0; this.width = this.full; this.id = 'j' + Date.now().toString(36); this.name = file.name.replace(/\.[^.]+$/, ''); this.set = { ...DEFAULTS, ...pref() }; this.edits = []; this.trial = trial ? {} : null; this.cut = false;
     try { await navigator.storage.getDirectory(); } catch { throw new Error('NO_STORAGE'); }
     await Job.sweep(null);
     // rough need: a copy of the file, the finished sound at 48 kHz/16 bit, the encoded result
@@ -54,6 +55,8 @@ export class Job extends EventTarget {
 
   async resume(m) {
     this.reset(); Object.assign(this, { id: m.id, name: m.name, set: m.set, edits: m.edits, trial: m.trial, cut: m.cut, times: m.times || this.times });
+    // the page vanished while in front: most likely short of memory, so do less at once
+    this.slim = (m.slim || 0) + (m.stage === 'work' && m.away === false ? 1 : 0); this.width = Math.max(1, this.full - this.slim);
     this.dir = await jobDir(this.id);
     if (!(await list(this.dir)).includes('source') || !m.info) throw new Error('GONE');
     this.go('look'); this.spawn(1); await this.open(m.info);
@@ -166,9 +169,10 @@ export class Job extends EventTarget {
   }
 
   async finish() {
-    this.go('export');
-    try { await this.exportNow(); } catch (e) { return this.fail(e); }
-    this.go('done');
+    if (this.result && this.result.cut === this.cut) return this.go('done'); // reopened after everything was finished
+    const x = (this.xid = (this.xid || 0) + 1); this.go('export');
+    try { await this.exportNow(x); } catch (e) { return x === this.xid ? this.fail(e) : undefined; }
+    if (x === this.xid && this.token) this.go('done');
   }
   cuts() { // shortened silence: long quiet stretches keep one second
     if (!this.cut) return null; const keep = []; let p = this.trial ? this.range()[0] : 0; const end = this.trial ? this.range()[1] : this.info.samples;
@@ -177,11 +181,11 @@ export class Job extends EventTarget {
   }
   /** sample range covered: everything, or the trial minute */
   range() { if (!this.trial?.blocks) return [0, this.info?.samples || 0]; const b = this.trial.blocks; return [b[0] * BLOCK * HOP, Math.min(this.info.samples, (b[b.length - 1] + 1) * BLOCK * HOP)]; }
-  async exportNow() {
+  async exportNow(x) {
     if (this.trial) { this.result = null; return; }
     const out = `r_${Date.now().toString(36)}`, old = this.result, tok = this.token; this.result = null;
     const r = await this.ws[0].call('export', { names: this.names(), cuts: this.cuts(), out }, (p) => this.emit('tick', { export: p.done }));
-    if (tok !== this.token) return; if (old) remove(this.dir, old.file); this.result = { ...r, cut: this.cut }; this.save();
+    if (tok !== this.token || x !== this.xid) return void remove(this.dir, out); if (old) remove(this.dir, old.file); this.result = { ...r, cut: this.cut }; this.save();
   }
   async file() { // the finished recording as a File ready to share
     const f = await (await this.dir.getFileHandle(this.result.file)).getFile(); return new File([f], `${this.name} - clean.${this.result.fmt}`, { type: this.result.type });
@@ -189,10 +193,11 @@ export class Job extends EventTarget {
   fail(e) { if (!this.token) return; this.error = e; console.error(e); this.token = null; this.ws.forEach((w) => w.end()); this.ws = []; this.stage = 'error'; this.emit('stage', 'error'); }
 
   // --- things the person can change ---
-  async apply(set) { Object.assign(this.set, set); keepPref(this.set); this.preview = null; this.token = this.token || {}; this.go('work'); this.run(); }
-  async setCut(v) { this.cut = v; this.save(); if (this.stage === 'done' && !this.trial) this.finish(); }
-  retype(seg, type) { this.edits.push({ a: seg.a, b: seg.b, type }); this.memo.clear(); this.preview = null; this.emit('map'); this.go('work'); this.run(); }
-  async wholeFile() { this.trial = null; this.trialAll = new Set(); this.result = null; this.go('work'); this.run(); }
+  async apply(set) { Object.assign(this.set, set); keepPref(this.set); this.preview = null; this.redo(); }
+  async setCut(v) { this.cut = v; this.save(); if (!this.trial && (this.stage === 'done' || this.stage === 'export')) this.redo(); }
+  retype(seg, type) { this.edits.push({ a: seg.a, b: seg.b, type }); this.memo.clear(); this.preview = null; this.emit('map'); this.redo(); }
+  redo() { this.xid = (this.xid || 0) + 1; if (this.result) { remove(this.dir, this.result.file); this.result = null; } this.go('work'); this.run(); }
+  async wholeFile() { this.trial = null; this.trialAll = new Set(); this.redo(); }
 
   /** quick version of the ~12 s around the playhead with other settings */
   async makePreview(sample, set) {

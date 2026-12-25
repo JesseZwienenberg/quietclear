@@ -10,14 +10,14 @@ import { limit } from './limiter.js';
 
 export const DEFAULTS = { noise: 1, talk: 1, sounds: 0, silence: 0 };
 const NOISE = [ // Gentle, Balanced, Strong
-  { floor: -13, sil: -58, mix: 0.16, raw: 0.12 },
-  { floor: -22, sil: -68, mix: 0.12, raw: 0 },
+  { floor: -13, sil: -58, mix: 0.16, raw: 0.14 },
+  { floor: -22, sil: -68, mix: 0.12, raw: 0.06 }, // raw: a trace of the untouched voice; fewer words lost (README)
   { floor: -32, sil: -78, mix: 0.06, raw: 0 },
 ];
 const TALK = [-20, -16, -13]; // LUFS: Normal, Loud, Extra loud
 const CAL = 3; // frame-gated level reads this much higher than gated programme loudness
 const SOUNDS = [{ target: -28, max: 20, mix: 1 }, { target: -40, max: 8, mix: 0.35, cut: -10 }, { off: true, mix: 0 }];
-const CEIL = -2.2; // dBTP before encoding; the encoder may add a few tenths
+const CEIL = -2.6; // dBTP before encoding; encoders add up to about a decibel
 const UK = winEnergy(WS) * 480;
 
 /** average speech spectrum around a moment -> gentle correction curve in dB per band */
@@ -94,7 +94,7 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
         for (let k = 0; k < 481; k++) { const q = k * 2; let i = 0; while (i < EBANDS - 1 && EE[i + 1] <= q) i++; const c0 = (EE[i] + EE[i + 1]) / 2, j = q < c0 ? Math.max(0, i - 1) : Math.min(EBANDS - 1, i + 1), c1 = (EE[j] + EE[j + 1]) / 2; cb[k] = Math.pow(10, lerp(curve[i], curve[j], c1 === c0 ? 0 : (q - c0) / (c1 - c0)) / 20); }
       }
       const o = t * 481; let lo = 0, hi = 0;
-      for (let k = 0; k < 481; k++) { let r = E.re[o + k], i = E.im[o + k]; if (NS.raw) { r = (1 - NS.raw) * r + NS.raw * S.re[o + k]; i = (1 - NS.raw) * i + NS.raw * S.im[o + k]; } r *= cb[k]; i *= cb[k]; E.re[o + k] = r; E.im[o + k] = i; const w = r * r + i * i; if (k > 5 && k < 80) lo += w; else if (k >= 100 && k < 220) hi += w; }
+      for (let k = 0; k < 481; k++) { const r = E.re[o + k] * cb[k], i = E.im[o + k] * cb[k]; E.re[o + k] = r; E.im[o + k] = i; const w = r * r + i * i; if (k > 5 && k < 80) lo += w; else if (k >= 100 && k < 220) hi += w; }
       de[t] = clamp((db(hi) - db(lo) + 1) * 0.7, 0, 7); // sharp "s" sounds
     }
     const ds = smooth(de, 1);
@@ -170,16 +170,18 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
     mix[t] = SO.mix * lerp(NS.mix * amp(clamp(-46 - hiss, -20, 0)), 0.75, isSound);
   }
   const mx = smooth(mix, 3);
+  // the trace of the untouched recording stays 22 dB under the voice, and quiet in absolute terms
+  const rw = smooth(Float32Array.from({ length: T }, (_, t) => Math.min(NS.raw, amp(lvl[t] - 22 - nkS[t]), amp(-41 - nkS[t] - gTs[t]))), 10);
 
   // --- put it together ---
-  const out = new Float32Array(n), dry = new Float32Array(n), f = new Float32Array(8), h = new Float32Array(8);
-  const row = (t, r) => { t = clamp(t, 0, T - 1); r[0] = wT[t] * (1 - mx[t]); r[1] = wT[t] * mx[t]; r[2] = wD[t]; r[3] = Math.max(0, 1 - wT[t] - wD[t]); r[4] = amp(gTs[t]); r[5] = amp(gDs[t]); r[6] = amp(clamp(NS.sil - nkS[t], -60, 0)); r[7] = amp(gU[t]); };
+  const out = new Float32Array(n), dry = new Float32Array(n), f = new Float32Array(9), h = new Float32Array(9);
+  const row = (t, r) => { t = clamp(t, 0, T - 1); r[0] = wT[t] * (1 - mx[t] - rw[t]); r[8] = wT[t] * rw[t]; r[1] = wT[t] * mx[t]; r[2] = wD[t]; r[3] = Math.max(0, 1 - wT[t] - wD[t]); r[4] = amp(gTs[t]); r[5] = amp(gDs[t]); r[6] = amp(clamp(NS.sil - nkS[t], -60, 0)); r[7] = amp(gU[t]); };
   row(0, f);
   for (let t = 0; t < T; t++) {
     row(t + 1, h);
     for (let i = 0, o = t * HOP; i < HOP; i++, o++) {
       const u = i / HOP, v = 1 - u, E = e[o], D = d[o];
-      const te = (f[0] * v + h[0] * u) * E, td = (f[1] * v + h[1] * u) * D, sn = (f[2] * v + h[2] * u) * D, sl = (f[3] * v + h[3] * u) * y[o] * (f[6] * v + h[6] * u);
+      const te = (f[0] * v + h[0] * u) * E + (f[8] * v + h[8] * u) * y[o], td = (f[1] * v + h[1] * u) * D, sn = (f[2] * v + h[2] * u) * D, sl = (f[3] * v + h[3] * u) * y[o] * (f[6] * v + h[6] * u);
       dry[o] = te + td + sn + sl; out[o] = soft(te * (f[4] * v + h[4] * u)) + td * (f[7] * v + h[7] * u) + sn * (f[5] * v + h[5] * u) + sl;
     }
     f.set(h);
@@ -188,11 +190,11 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
   // loud moments: anything that sticks out above the voice keeps at most its own loudness
   const pd = framePeaks(dry, T), po = framePeaks(out, T), red = new Float32Array(T), A = (p) => 20 * Math.log10(p + 1e-9);
   const near3 = (v, t) => Math.max(v[t], v[Math.max(0, t - 1)], v[Math.min(T - 1, t + 1)]);
-  const eD = new Float32Array(T); for (let t = 0; t < T; t++) { let q = 0; for (let i = Math.max(0, t * HOP - 240), z = Math.min(n, t * HOP + 240); i < z; i++) q += dry[i] * dry[i]; eD[t] = db(q / HOP); }
+  const bang = new Float32Array(T), wide = slide(pk0, 5, 5, 1), eD = new Float32Array(T); for (let t = 0; t < T; t++) { let q = 0; for (let i = Math.max(0, t * HOP - 240), z = Math.min(n, t * HOP + 240); i < z; i++) q += dry[i] * dry[i]; eD[t] = db(q / HOP); }
   for (let t = 0; t < T; t++) {
     const p0 = A(near3(pk0, t)), over = Math.min(0, p0 - A(po[t]));
     // a bang: far above the voice in peak or in energy, or loud while nobody speaks
-    const sticks = Math.max(clamp((A(near3(pd, t)) - lvl[t] - 21) / 5, 0, 1), clamp((near3(eD, t) - lvl[t] - 9.5) / 3, 0, 1), clamp((p0 + 26) / 6, 0, 1) * clamp(1.3 - 2 * near3(prob, t), 0, 1), clamp((p0 + 9) / 3, 0, 1));
+    bang[t] = Math.max(clamp((A(near3(pd, t)) - lvl[t] - 21) / 5, 0, 1), clamp((near3(eD, t) - lvl[t] - 9.5) / 3, 0, 1), clamp((p0 + 26) / 6, 0, 1) * clamp(1.3 - 2 * near3(prob, t), 0, 1)); const sticks = Math.max(bang[t], clamp((p0 + 9) / 3, 0, 1));
     const talk = sticks * over, snd = Math.min(0, Math.max(A(pk0[t]), -18) - A(po[t]));
     if (wT[t] + wD[t] > 0.01) red[t] = (wT[t] * talk + wD[t] * snd) / (wT[t] + wD[t]);
   }
@@ -205,7 +207,7 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
   limit(out, amp(CEIL));
   { // last word on loud moments: near full scale in the recording means no louder in the result
     const q = framePeaks(out, T), v = new Float32Array(T);
-    for (let t = 0; t < T; t++) { const p0 = A(near3(pk0, t)); if (p0 > -6.5) v[t] = Math.min(0, p0 - A(near3(q, t)) - 0.05); }
+    for (let t = 0; t < T; t++) { const near = A(near3(pk0, t)), p0 = near > -6.5 || bang[t] > 0.2 ? near : A(wide[t]); if (p0 > -6.5 || bang[t] > 0.2) v[t] = Math.min(0, p0 - A(near3(q, t)) - 0.1); }
     const w = Float32Array.from(smooth(slide(v, 2, 2, -1), 1), amp);
     for (let t = 0; t < T; t++) { const a = w[t], b = w[Math.min(T - 1, t + 1)]; if (a < 0.9999 || b < 0.9999) for (let i = 0, o = t * HOP; i < HOP; i++, o++) out[o] *= a + ((b - a) * i) / HOP; }
   }

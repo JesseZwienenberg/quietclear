@@ -14,6 +14,7 @@ export class Listen extends EventTarget {
     this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination); this.bus = {};
     for (const k of ['before', 'matched', 'after']) { const g = this.ctx.createGain(); g.connect(this.master); this.bus[k] = g; }
     this.faders(0);
+    this.ctx.onstatechange = () => { if (this.playing && this.map.length && this.ctx.state !== 'running') this.pause(); }; // a phone call, or another app took over
   }
   faders(t = 0.012) { // equal clock on both sides: this is all a switch does
     if (!this.ctx) return; const on = this.mode === 'after' ? 'after' : this.match ? 'matched' : 'before', now = this.ctx.currentTime;

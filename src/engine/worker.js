@@ -4,6 +4,7 @@ import { SR, HOP, BINS, EBANDS, BLOCK, PRE, POST, TILE, XF, T_SIL } from '../cor
 import { analyzeBlock, noiseModel } from '../core/analysis.js';
 import { renderBlock } from '../core/render.js';
 import { findHumAsync } from '../core/probe.js';
+import { kFilter } from '../core/dsp.js';
 import { openSource } from './source.js';
 import { jobDir, writeFile, readFile } from './store.js';
 import { Player } from './playback.js';
@@ -49,8 +50,8 @@ const ops = {
     const raw = x.slice(PRE * HOP, (PRE + core) * HOP);
     const y = await renderBlock({ ort, enhancer, hum: job.hum, noise: noiseModel(T), tiles: T }, x, cls, prob, { first, pre: PRE, core }, set, info);
     // loudness of the busy parts, before and after, for a fair comparison
-    let a = 0, b = 0, n = 0;
-    for (let t = 0; t < core; t++) if (cls[PRE + t] !== T_SIL) { n++; for (let i = t * HOP; i < (t + 1) * HOP; i++) { a += raw[i] * raw[i]; b += y[i] * y[i]; } }
+    const wet = kFilter(y.slice(0, core * HOP)); kFilter(raw); let a = 0, b = 0, n = 0;
+    for (let t = 0; t < core; t++) if (cls[PRE + t] !== T_SIL) { n++; for (let i = t * HOP; i < (t + 1) * HOP; i++) { a += raw[i] * raw[i]; b += wet[i] * wet[i]; } }
     const stat = new Float32Array([n ? a / n / HOP : 0, n ? b / n / HOP : 0, n]);
     if (!name) return { y, stat };
     const q = new Int16Array(y.length); for (let i = 0; i < q.length; i++) q[i] = Math.max(-32767, Math.min(32767, Math.round(y[i] * 32767)));
@@ -58,7 +59,7 @@ const ops = {
     return { stat };
   },
   async play(a) { player ||= new Player(src, dir); return player.run(a); },
-  async export(a, post) { return exportFile({ src, dir, job, ...a }, post); },
+  async export(a, post) { return exportFile({ dir, job, base, ...a }, post); },
 };
 
 const cache = new Map();

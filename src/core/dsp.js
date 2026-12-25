@@ -49,6 +49,12 @@ export function kWeight(bins, sr = SR) {
   kw.set(key, o); return o;
 }
 
+/** the same weighting on samples, in place */
+export function kFilter(x) {
+  runBiquad(x, [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585]);
+  return runBiquad(x, [1, -2, 1, -1.99004745483398, 0.99007225036621]);
+}
+
 /** power in dBFS (sine = -3) of frame t from a one-sided spectrum with window energy U */
 export function winEnergy(win) { let u = 0; for (const v of win) u += v * v; return u; }
 

@@ -30,7 +30,8 @@ for nm in names:
             c = np.corrcoef(db(w(hp(snd)) + 1e-5), db(w(y) + 1e-5))[0, 1]; sbad.append((e["snr"], round(float(lufs(y[p:q])), 1), round(float(c), 2)))
     # any 100 ms moment that was loud (peak over -6 dBFS) must not have become louder
     n = len(y) // 4800; pi, po = (np.abs(z[:n * 4800]).reshape(n, 4800).max(1) for z in (mix, y)); loud = pi > .5
-    more = db(po[loud]) - db(pi[loud]) if loud.any() else np.array([-99.])
+    pw = np.array([np.abs(mix[max(0, i * 4800 - 2880):(i + 1) * 4800 + 2880]).max() for i in range(n)])  # same moment, give or take 60 ms
+    more = db(po[loud]) - db(pw[loud]) if loud.any() else np.array([-99.])
     s = json.load(open(f"{D}/{nm}/{SUB}/segs.json")); quiet = np.zeros(len(y), bool)
     for g in s["segs"]:
         if g["type"] == 0: quiet[g["a"] * 480 + 9600:max(0, g["b"] * 480 - 9600)] = True
