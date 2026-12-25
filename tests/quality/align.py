@@ -10,4 +10,4 @@ for f in files:
         p, q = int(e["start"] * SR), int(e["end"] * SR); c = correlate(y[p:q], ref[p:q], "full", method="fft"); off.append((np.abs(c).argmax() - (q - p - 1)) / 48)
     n = SR * 10; tp = max(np.abs(resample_poly(y[max(0, i - 480):i + n + 480], 4, 1)).max() for i in range(0, len(y) - 960, n)); tp = 20 * np.log10(tp)
     dl = (len(y) - len(ref)) / 48; print(f"{os.path.basename(f)}: shift {np.median(off):+.2f} ms, length {dl:+.1f} ms, true peak {tp:.2f} dBTP"); bad |= abs(np.median(off)) > 30 or abs(dl) > 50 or tp > -1
-sys.exit(bad)
+sys.exit(int(bool(bad)))

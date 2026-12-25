@@ -2,7 +2,7 @@
 // Pure function of (samples with context, analysis, settings), so blocks can be made
 // in any order, in parallel, again after a correction, or as a quick preview.
 import { SR, HOP, BINS, EBANDS, XF, T_SIL, T_SND, T_TALK } from './const.js';
-import { prefilter, framePeaks, kWeight, winEnergy, db, amp, clamp, lerp, smooth, slide } from './dsp.js';
+import { prefilter, runBiquad, biquad, framePeaks, kWeight, winEnergy, db, amp, clamp, lerp, smooth, slide } from './dsp.js';
 import { longSpec, longInverse, psdLevel, EE } from './analysis.js';
 import { spectralGain, applyGain } from './spectral.js';
 import { enhance, shortSpec, shortInverse, WS } from './enhance.js';
@@ -171,7 +171,8 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
   }
   const mx = smooth(mix, 3);
   // the trace of the untouched recording stays 22 dB under the voice, and quiet in absolute terms
-  const rw = smooth(Float32Array.from({ length: T }, (_, t) => Math.min(NS.raw, amp(lvl[t] - 22 - nkS[t]), amp(-41 - nkS[t] - gTs[t]))), 10);
+  const yl = runBiquad(y.slice(), biquad('lp', 4000, 0.7)); // only where voices are, so no hiss comes back
+  const rw = smooth(Float32Array.from({ length: T }, (_, t) => Math.min(NS.raw, amp(lvl[t] - 22 - nkS[t]), amp(-43 - nkS[t] - gTs[t]))), 10);
 
   // --- put it together ---
   const out = new Float32Array(n), dry = new Float32Array(n), f = new Float32Array(9), h = new Float32Array(9);
@@ -181,7 +182,7 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
     row(t + 1, h);
     for (let i = 0, o = t * HOP; i < HOP; i++, o++) {
       const u = i / HOP, v = 1 - u, E = e[o], D = d[o];
-      const te = (f[0] * v + h[0] * u) * E + (f[8] * v + h[8] * u) * y[o], td = (f[1] * v + h[1] * u) * D, sn = (f[2] * v + h[2] * u) * D, sl = (f[3] * v + h[3] * u) * y[o] * (f[6] * v + h[6] * u);
+      const te = (f[0] * v + h[0] * u) * E + (f[8] * v + h[8] * u) * yl[o], td = (f[1] * v + h[1] * u) * D, sn = (f[2] * v + h[2] * u) * D, sl = (f[3] * v + h[3] * u) * y[o] * (f[6] * v + h[6] * u);
       dry[o] = te + td + sn + sl; out[o] = soft(te * (f[4] * v + h[4] * u)) + td * (f[7] * v + h[7] * u) + sn * (f[5] * v + h[5] * u) + sl;
     }
     f.set(h);
@@ -207,7 +208,7 @@ export async function renderBlock({ ort, enhancer, hum, noise, tiles }, x, cls, 
   limit(out, amp(CEIL));
   { // last word on loud moments: near full scale in the recording means no louder in the result
     const q = framePeaks(out, T), v = new Float32Array(T);
-    for (let t = 0; t < T; t++) { const near = A(near3(pk0, t)), p0 = near > -6.5 || bang[t] > 0.2 ? near : A(wide[t]); if (p0 > -6.5 || bang[t] > 0.2) v[t] = Math.min(0, p0 - A(near3(q, t)) - 0.1); }
+    for (let t = 0; t < T; t++) { const near = A(near3(pk0, t)), hit = bang[t] > 0.2 && (wT[t] > 0.5 || near > -20), p0 = near > -6.5 || hit ? near : A(wide[t]); if (p0 > -6.5 || hit) v[t] = Math.min(0, p0 - A(near3(q, t)) - 0.1); }
     const w = Float32Array.from(smooth(slide(v, 2, 2, -1), 1), amp);
     for (let t = 0; t < T; t++) { const a = w[t], b = w[Math.min(T - 1, t + 1)]; if (a < 0.9999 || b < 0.9999) for (let i = 0, o = t * HOP; i < HOP; i++, o++) out[o] *= a + ((b - a) * i) / HOP; }
   }
