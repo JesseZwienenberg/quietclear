@@ -1,0 +1,31 @@
+name: Browser tests
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+    inputs:
+      url: { description: "Test this address instead of a fresh build", required: false }
+permissions: { contents: read }
+concurrency: { group: browsers, cancel-in-progress: true }
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, browser: chromium }
+          - { os: macos-latest, browser: webkit }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env: { APP_URL: "${{ inputs.url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: command -v ffmpeg || (test "$RUNNER_OS" = macOS && brew install ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg))
+      - run: pip install numpy scipy soundfile && python tests/quality/generate.py test-data clip
+      - run: npm run build
+      - run: npx playwright test --project=${{ matrix.browser }}
